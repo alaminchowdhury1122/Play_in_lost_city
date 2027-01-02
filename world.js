@@ -2545,10 +2545,10 @@
   function updateDriveCamera() {
     if (!drivingVehicle) return;
     const cameraViews = [
-      { distance: 32, height: 12, targetHeight: 2.5, side: 0.3, front: true },
       { distance: 24, height: 11, targetHeight: 2.5, side: 0.36 },
       { distance: 17, height: 8, targetHeight: 2.2, side: 0.36 },
-      { distance: 32, height: 16, targetHeight: 3.1, side: 0.36 }
+      { distance: 32, height: 16, targetHeight: 3.1, side: 0.36 },
+      { distance: 32, height: 12, targetHeight: 2.5, side: 0.3, front: true }
     ];
     const view = cameraViews[driveCameraMode];
     if (camera.fov !== 66) {
