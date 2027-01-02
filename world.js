@@ -82,6 +82,7 @@
     #world-panel button { cursor:pointer }
     #world-panel button:disabled { opacity:.45;cursor:not-allowed }
     #world-panel button:hover { border-color:var(--acc);color:var(--acc) }
+    #world-model-status { flex-basis:100%;color:var(--mut) }
     #world-location { color:var(--mut);white-space:nowrap }
     #world-time { width:82px;accent-color:var(--acc) }
     #world-cycle { display:flex;align-items:center;gap:4px;white-space:nowrap }
@@ -127,10 +128,10 @@
     '<button id="world-city-focus" type="button">Find Lost City</button>' +
     '<button id="world-garage-focus" type="button">Garage</button>' +
     '<label for="world-car-model">Car</label><select id="world-car-model" aria-label="Car design">' +
-    '<option value="Jeep">Jeep</option><option value="Pickup">Pickup</option>' +
-    '<option value="Sports car">Sports car</option></select>' +
+    '<option value="Sports car">Dodge Challenger</option></select>' +
     '<label for="world-car-paint">Paint</label><input id="world-car-paint" type="color" value="#536846" aria-label="Car paint color">' +
     '<button id="world-drive-button" type="button">Drive Garage Car</button>' +
+    '<span id="world-model-status" role="status" aria-live="polite" hidden></span>' +
     '<button id="world-sound-button" type="button">Sound: On</button>' +
     '<label for="world-quality">Quality</label><select id="world-quality" aria-label="World quality">' +
     '<option>Low</option><option selected>Medium</option><option>High</option></select>' +
@@ -167,6 +168,8 @@
   document.body.appendChild(driveHud);
   const carModelSelect = document.getElementById('world-car-model');
   const carPaintInput = document.getElementById('world-car-paint');
+  const carModelStatus = document.getElementById('world-model-status');
+  const driveButton = document.getElementById('world-drive-button');
 
   const cityNote = document.createElement('aside');
   cityNote.id = 'world-city-note';
@@ -1897,6 +1900,163 @@
     return mesh;
   }
 
+  function setCarModelStatus(message, isError) {
+    carModelStatus.textContent = message;
+    carModelStatus.hidden = !message;
+    carModelStatus.style.color = isError ? '#f0a08b' : '';
+  }
+
+  function failDodgeChallengerLoad(fallbackVehicle, error) {
+    const vehicleIndex = drivableVehicles.indexOf(fallbackVehicle);
+    if (vehicleIndex >= 0) drivableVehicles.splice(vehicleIndex, 1);
+    if (fallbackVehicle.parent) fallbackVehicle.parent.remove(fallbackVehicle);
+    const option = Array.from(carModelSelect.options)
+      .find(item => item.value === 'Sports car' || item.value === 'Dodge Challenger');
+    if (option) {
+      option.textContent = 'Dodge Challenger unavailable';
+      option.disabled = true;
+    }
+    driveButton.disabled = true;
+    setCarModelStatus('Dodge Challenger could not load. Check its asset files and reload the page.', true);
+    console.error('Unable to load the Dodge Challenger model.', error);
+  }
+
+  function loadDodgeChallenger(fallbackVehicle) {
+    fallbackVehicle.userData.modelSwapPending = true;
+    fallbackVehicle.visible = false;
+    driveButton.disabled = true;
+    setCarModelStatus('Loading Dodge Challenger model (~45 MB).');
+    if (typeof THREE.GLTFLoader !== 'function') {
+      const error = new Error('Three.js GLTFLoader is unavailable.');
+      failDodgeChallengerLoad(fallbackVehicle, error);
+      return;
+    }
+
+    const loader = new THREE.GLTFLoader();
+    loader.load(
+      'assets/dodge_challenger_modified_truck/scene.gltf',
+      gltf => {
+        const model = gltf.scene;
+        model.updateMatrixWorld(true);
+        const bounds = new THREE.Box3().setFromObject(model);
+        const size = bounds.getSize(new THREE.Vector3());
+        if (bounds.isEmpty() || !Number.isFinite(size.x + size.y + size.z) ||
+            size.x <= 0 || size.y <= 0 || size.z <= 0) {
+          const error = new Error('The Dodge Challenger model has invalid geometry bounds.');
+          failDodgeChallengerLoad(fallbackVehicle, error);
+          return;
+        }
+
+        const paintMaterialNames = new Set(['Material__289', '1___Default']);
+        const paintMaterials = new Map();
+        model.traverse(object => {
+          if (!object.isMesh) return;
+          object.castShadow = true;
+          object.receiveShadow = true;
+          const materials = Array.isArray(object.material) ? object.material : [object.material];
+          const updatedMaterials = materials.map(material => {
+            if (!paintMaterialNames.has(material.name)) return material;
+            let paintMaterial = paintMaterials.get(material);
+            if (!paintMaterial) {
+              paintMaterial = material.clone();
+              paintMaterial.color.copy(fallbackVehicle.userData.paintMaterial.color);
+              paintMaterial.name = 'Dodge Challenger paint';
+              paintMaterials.set(material, paintMaterial);
+            }
+            return paintMaterial;
+          });
+          object.material = Array.isArray(object.material) ? updatedMaterials : updatedMaterials[0];
+        });
+        if (paintMaterials.size === 0) {
+          const error = new Error('The Dodge Challenger model has no recognized body paint materials.');
+          failDodgeChallengerLoad(fallbackVehicle, error);
+          return;
+        }
+
+        const vehicle = new THREE.Group();
+        vehicle.name = 'Dodge Challenger';
+        const modelScale = 0.8;
+        model.position.set(
+          -(bounds.min.x + bounds.max.x) / 2 * modelScale,
+          -bounds.min.y * modelScale,
+          -(bounds.min.z + bounds.max.z) / 2 * modelScale
+        );
+        model.scale.setScalar(modelScale);
+        vehicle.add(model);
+        model.updateMatrixWorld(true);
+
+        const wheelNames = ['MonsterTire_FL', 'MonsterTire_FR', 'MonsterTire_RL', 'MonsterTire_RR'];
+        const wheels = [];
+        let wheelRadius = 0;
+        for (const name of wheelNames) {
+          const visualWheel = model.getObjectByName(name);
+          if (!visualWheel) {
+            const error = new Error('The Dodge Challenger model is missing wheel node "' + name + '".');
+            failDodgeChallengerLoad(fallbackVehicle, error);
+            return;
+          }
+          const wheelBounds = new THREE.Box3().setFromObject(visualWheel);
+          const wheelSize = wheelBounds.getSize(new THREE.Vector3());
+          const radius = Math.max(wheelSize.y, wheelSize.z) / 2;
+          if (!Number.isFinite(radius) || radius <= 0) {
+            const error = new Error('The Dodge Challenger model has invalid wheel geometry.');
+            failDodgeChallengerLoad(fallbackVehicle, error);
+            return;
+          }
+          const wheel = new THREE.Group();
+          visualWheel.getWorldPosition(wheel.position);
+          wheel.userData.steering = name === 'MonsterTire_FL' || name === 'MonsterTire_FR';
+          wheel.userData.visual = visualWheel;
+          vehicle.add(wheel);
+          wheels.push(wheel);
+          wheelRadius += radius;
+        }
+
+        vehicle.position.copy(fallbackVehicle.userData.garagePosition);
+        vehicle.userData.driveable = true;
+        vehicle.userData.wheels = wheels;
+        vehicle.userData.wheelRadius = wheelRadius / wheels.length;
+        vehicle.userData.collisionRadius = Math.hypot(size.x, size.z) * 0.4;
+        vehicle.userData.headlights = [];
+        vehicle.userData.headlightBulbs = [];
+        vehicle.userData.paintMaterial = paintMaterials.values().next().value;
+        vehicle.userData.paintMaterials = Array.from(paintMaterials.values());
+        vehicle.userData.driveGearSpeed = 65;
+        vehicle.userData.garageScale = 1;
+        vehicle.userData.garage = fallbackVehicle.userData.garage;
+        vehicle.userData.garagePosition = fallbackVehicle.userData.garagePosition.clone();
+
+        const vehicleIndex = drivableVehicles.indexOf(fallbackVehicle);
+        if (vehicleIndex < 0 || !fallbackVehicle.parent) {
+          const error = new Error('The Sports car garage slot is no longer available.');
+          failDodgeChallengerLoad(fallbackVehicle, error);
+          return;
+        }
+
+        const sportsCarOption = Array.from(carModelSelect.options)
+          .find(option => option.value === 'Sports car');
+        if (!sportsCarOption) {
+          const error = new Error('The Sports car selector option is unavailable.');
+          failDodgeChallengerLoad(fallbackVehicle, error);
+          return;
+        }
+
+        fallbackVehicle.parent.remove(fallbackVehicle);
+        vehicle.userData.garage.add(vehicle);
+        drivableVehicles[vehicleIndex] = vehicle;
+        sportsCarOption.value = vehicle.name;
+        sportsCarOption.textContent = vehicle.name;
+        if (carModelSelect.value === vehicle.name) syncSelectedCarPaint();
+        driveButton.disabled = false;
+        setCarModelStatus('Dodge Challenger ready.');
+      },
+      undefined,
+      error => {
+        failDodgeChallengerLoad(fallbackVehicle, error);
+      }
+    );
+  }
+
   function ensureHomeBase() {
     if (homeBaseBuilt) return;
     const baseY = terrainHeight(homeBaseSite.x, homeBaseSite.z);
@@ -1999,14 +2159,11 @@
     garageSign.position.set(0, 8.2, 9.1);
     garage.add(garageSign);
 
-    const carSlots = [
-      { type: 'Jeep', paint: 0x536846, x: -10.5 },
-      { type: 'Pickup', paint: 0x934a35, x: 0 },
-      { type: 'Sports car', paint: 0x286a98, x: 10.5 }
-    ];
+    const carSlots = [{ type: 'Sports car', paint: 0x286a98, x: 0 }];
     for (const slot of carSlots) {
       const vehicle = makeCar(slot.type, slot.paint, materials);
       vehicle.scale.setScalar(1.4);
+      vehicle.userData.garageScale = 1.4;
       vehicle.position.set(slot.x, 0, 0);
       vehicle.userData.driveable = true;
       vehicle.userData.driveGearSpeed =
@@ -2015,6 +2172,7 @@
       vehicle.userData.garagePosition = new THREE.Vector3(slot.x, 0, 0);
       garage.add(vehicle);
       drivableVehicles.push(vehicle);
+      if (slot.type === 'Sports car') loadDodgeChallenger(vehicle);
     }
 
     const jet = makePrivateJet(materials);
@@ -2305,7 +2463,10 @@
 
   function updateSelectedCarPaint() {
     const vehicle = drivableVehicles.find(car => car.name === carModelSelect.value);
-    if (vehicle) vehicle.userData.paintMaterial.color.set(carPaintInput.value);
+    if (vehicle) {
+      const paintMaterials = vehicle.userData.paintMaterials || [vehicle.userData.paintMaterial];
+      for (const material of paintMaterials) material.color.set(carPaintInput.value);
+    }
   }
 
   function enterDriving() {
@@ -2313,6 +2474,10 @@
     ensureWorldRoad();
     const vehicle = drivableVehicles.find(car => car.name === carModelSelect.value);
     if (!vehicle) throw new Error('Selected garage vehicle is unavailable.');
+    if (vehicle.userData.modelSwapPending) {
+      setCarModelStatus('Dodge Challenger is still loading; choose another car for now.');
+      return;
+    }
     const spawn = driveRoadCurve.getPoint(0.01);
     const roadDirection = driveRoadCurve.getTangent(0.01).normalize();
     spawn.y += 0.05;
@@ -2358,7 +2523,7 @@
     vehicle.userData.garage.add(vehicle);
     vehicle.position.copy(vehicle.userData.garagePosition);
     vehicle.rotation.set(0, 0, 0);
-    vehicle.scale.setScalar(1.4);
+    vehicle.scale.setScalar(vehicle.userData.garageScale);
     drivingVehicle = null;
     driveSpeed = 0;
     carModelSelect.disabled = false;
@@ -2479,8 +2644,14 @@
       const wheelCircumferenceRadius =
         drivingVehicle.userData.wheelRadius * drivingVehicle.scale.x;
       for (const wheel of drivingVehicle.userData.wheels) {
-        wheel.rotation.x += driveSpeed * dt / wheelCircumferenceRadius;
-        wheel.rotation.y = wheel.userData.steering ? steering * steeringAngle : 0;
+        const wheelRoll = driveSpeed * dt / wheelCircumferenceRadius;
+        const wheelSteering = wheel.userData.steering ? steering * steeringAngle : 0;
+        wheel.rotation.x += wheelRoll;
+        wheel.rotation.y = wheelSteering;
+        if (wheel.userData.visual) {
+          wheel.userData.visual.rotation.x += wheelRoll;
+          wheel.userData.visual.rotation.y = wheelSteering;
+        }
       }
     }
     updateVehicleAudio(throttle, brake);

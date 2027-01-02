@@ -1,0 +1,11 @@
+Model Information:
+* title:	dodge challenger modified truck
+* source:	https://sketchfab.com/3d-models/dodge-challenger-modified-truck-06d653a0c9bd4e2ab10f2d9792149415
+* author:	carmodifier (https://sketchfab.com/carmodifier)
+
+Model License:
+* license type:	CC-BY-NC-4.0 (http://creativecommons.org/licenses/by-nc/4.0/)
+* requirements:	Author must be credited. No commercial use.
+
+If you use this 3D model in your project be sure to copy paste this credit wherever you share it:
+This work is based on "dodge challenger modified truck" (https://sketchfab.com/3d-models/dodge-challenger-modified-truck-06d653a0c9bd4e2ab10f2d9792149415) by carmodifier (https://sketchfab.com/carmodifier) licensed under CC-BY-NC-4.0 (http://creativecommons.org/licenses/by-nc/4.0/)

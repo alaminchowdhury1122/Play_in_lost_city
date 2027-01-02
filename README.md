@@ -10,8 +10,10 @@ on Earth and explore a 3D world with a driveable car.
 - Browse discoveries and a catalogue of exoplanets.
 - Follow a guided tour through notable space objects.
 - Land on Earth to look around its surface and explore the World mode.
-- In World mode, drive different car designs, customize paint, adjust weather
+- In World mode, drive the Dodge Challenger, customize its paint, adjust weather
   and time, or visit the Lost City.
+- The Dodge Challenger model downloads its approximately 45 MB geometry the
+  first time World mode opens.
 - Choose visual themes and adjust the World rendering quality.
 
 ## Run locally
@@ -41,7 +43,7 @@ browser behavior.
 
 ### World driving
 
-- Select **World**, then choose a car and click **Drive Garage Car**.
+- Select **World**, then choose the Dodge Challenger and click **Drive Garage Car**.
 - Use the arrow keys to accelerate, brake, and steer. `W`/`A`/`S`/`D` are
   also supported.
 - Press `C` to cycle camera views, `H` to honk, and `Esc` to leave the car.
@@ -51,3 +53,8 @@ browser behavior.
 
 - `index.html` — main application, interface, and space scene.
 - `world.js` — Earth World mode and garage-car driving.
+- `assets/dodge_challenger_modified_truck/` — Dodge Challenger model and license.
+
+This work is based on ["dodge challenger modified truck"](https://sketchfab.com/3d-models/dodge-challenger-modified-truck-06d653a0c9bd4e2ab10f2d9792149415)
+by carmodifier, licensed under [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/).
+Credit is required, and commercial use is not permitted.
