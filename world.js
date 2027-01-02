@@ -42,6 +42,7 @@
   let driveFuel = 100;
   let driveGear = 'P';
   let drivePitch = 0;
+  let driveRoll = 0;
   let driveCameraMode = 0;
   let driveOver = '';
   let driveCollisionUntil = 0;
@@ -58,6 +59,18 @@
   const defaultCameraFov = camera.fov;
   let vehicleAudio = null;
   let vehicleAudioEnabled = true;
+  let dustPoints = null;
+  let dustPositions = null;
+  let dustColors = null;
+  let dustParticles = [];
+  let dustIndex = 0;
+  let dustClock = 0;
+  let postTargets = [];
+  let postMaterial = null;
+  let postScene = null;
+  let postCamera = null;
+  let postQuad = null;
+  let cinematicEffects = true;
   let vegetationPools = [];
   let fernPool = null;
   let shrubPool = null;
@@ -95,6 +108,7 @@
       max-width:calc(100vw - 24px);padding:8px 12px;border:1px solid rgba(160,220,255,.35);
       border-radius:8px;background:rgba(3,10,18,.82);color:#e4f2dc;font:12px/1.5 var(--fb);
       text-align:center;pointer-events:none }
+    #world-drive-title { display:block;margin-bottom:3px;color:#edc76c;font-size:11px;letter-spacing:.1em }
     #world-drive-meter { display:grid;grid-template-columns:auto minmax(110px,220px);gap:8px;
       align-items:center;justify-content:center;margin-bottom:4px }
     #world-drive-speed { min-width:78px;font-size:18px;font-variant-numeric:tabular-nums }
@@ -102,6 +116,8 @@
     #world-drive-speed-fill { display:block;width:0;height:100%;border-radius:inherit;
       background:linear-gradient(90deg,#78d6a0,#f4d35e,#f28a54);transition:width .12s linear }
     #world-drive-details { display:block }
+    #world-fx-list { flex-basis:100%;color:var(--mut);font-size:11px;line-height:1.5 }
+    #world-drive-hud strong { letter-spacing:.04em }
     body.hideui #world-drive-hud { visibility:hidden }
     #world-stats { position:fixed;right:12px;bottom:12px;z-index:12;padding:9px 11px;
       border:1px solid rgba(160,220,255,.35);border-radius:8px;background:rgba(3,10,18,.82);
@@ -127,26 +143,31 @@
     '<button id="world-base-focus" type="button">Find Home Base</button>' +
     '<button id="world-city-focus" type="button">Find Lost City</button>' +
     '<button id="world-garage-focus" type="button">Garage</button>' +
-    '<label for="world-car-model">Car</label><select id="world-car-model" aria-label="Car design">' +
+    '<label for="world-car-model">Vehicle</label><select id="world-car-model" aria-label="Vehicle">' +
     '<option value="Sports car">Dodge Challenger</option></select>' +
-    '<label for="world-car-paint">Paint</label><input id="world-car-paint" type="color" value="#536846" aria-label="Car paint color">' +
-    '<button id="world-drive-button" type="button">Drive Garage Car</button>' +
+    '<label for="world-car-paint">Paint</label><input id="world-car-paint" type="color" value="#286a98" aria-label="Car paint color">' +
+    '<button id="world-drive-button" type="button">Start Trail Run</button>' +
     '<span id="world-model-status" role="status" aria-live="polite" hidden></span>' +
     '<button id="world-sound-button" type="button">Sound: On</button>' +
     '<label for="world-quality">Quality</label><select id="world-quality" aria-label="World quality">' +
     '<option>Low</option><option selected>Medium</option><option>High</option></select>' +
+    '<label><input id="world-fx-toggle" type="checkbox" checked> Cinematic FX</label>' +
     '<label for="world-weather">Weather</label><select id="world-weather" aria-label="Weather">' +
     '<option value="clear">Clear</option><option value="overcast">Overcast</option>' +
     '<option value="rain">Rain</option><option value="storm">Thunderstorm</option></select>' +
     '<label for="world-time">Time</label><input id="world-time" type="range" min="0" max="24" step="0.1" value="9.5" aria-label="Time of day">' +
     '<span id="world-clock">09:30</span><label id="world-cycle">Cycle <input id="world-cycle-toggle" type="checkbox" checked></label>' +
-    '<span id="world-location">Amazon Basin - 3.5 S, 62 W</span>';
+    '<span id="world-location">Amazon Basin - 3.5 S, 62 W</span>' +
+    '<span id="world-fx-list">Displacement map · Clearcoat · Ambient occlusion · HDRI sky · Roughness map · Planar reflection · Particle system · Volumetric fog · Motion blur · Color grading</span>';
   document.body.appendChild(panel);
 
   const driveHud = document.createElement('div');
   driveHud.id = 'world-drive-hud';
   driveHud.hidden = true;
   driveHud.setAttribute('role', 'status');
+  const driveTitle = document.createElement('strong');
+  driveTitle.id = 'world-drive-title';
+  driveTitle.textContent = 'AMAZON TRAIL RUN · FIND THE LOST CITY';
   const driveMeter = document.createElement('div');
   driveMeter.id = 'world-drive-meter';
   driveMeter.setAttribute('role', 'meter');
@@ -164,7 +185,7 @@
   driveMeter.append(driveSpeedReadout, driveSpeedTrack);
   const driveDetails = document.createElement('span');
   driveDetails.id = 'world-drive-details';
-  driveHud.append(driveMeter, driveDetails);
+  driveHud.append(driveTitle, driveMeter, driveDetails);
   document.body.appendChild(driveHud);
   const carModelSelect = document.getElementById('world-car-model');
   const carPaintInput = document.getElementById('world-car-paint');
@@ -211,6 +232,7 @@
   world.add(sun);
   const hemisphere = new THREE.HemisphereLight(0xc8e7ff, 0x52613a, 0.35);
   world.add(hemisphere);
+  world.environment = makeTrailHDRI();
 
   const terrainGroup = new THREE.Group();
   terrainGroup.name = 'Amazon terrain chunks';
@@ -385,11 +407,163 @@
     return texture;
   }
 
+  function makeTerrainDetailMap(kind) {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 128;
+    const context = canvas.getContext('2d');
+    const image = context.createImageData(128, 128);
+    for (let y = 0; y < 128; y++) {
+      for (let x = 0; x < 128; x++) {
+        const broad = fractalNoise(x / 28, y / 28, 4);
+        const fine = fractalNoise(x / 7 + 11, y / 7 - 5, 3);
+        const grit = hashGrid(x, y);
+        const value = kind === 'height'
+          ? Math.round(90 + broad * 90 + fine * 58 + grit * 17)
+          : kind === 'ao'
+            ? Math.round(226 - fine * 25 - grit * 10)
+            : Math.round(188 + broad * 48 + fine * 19);
+        const offset = (y * 128 + x) * 4;
+        image.data[offset] = image.data[offset + 1] = image.data[offset + 2] = value;
+        image.data[offset + 3] = 255;
+      }
+    }
+    context.putImageData(image, 0, 0);
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+    texture.anisotropy = Math.min(renderer.capabilities.getMaxAnisotropy(), 4);
+    return texture;
+  }
+
+  function makeTrailHDRI() {
+    const canvas = document.createElement('canvas');
+    canvas.width = 512;
+    canvas.height = 256;
+    const context = canvas.getContext('2d');
+    const sky = context.createLinearGradient(0, 0, 0, 256);
+    sky.addColorStop(0, '#315a82');
+    sky.addColorStop(0.42, '#a8c6c1');
+    sky.addColorStop(0.58, '#e1c99b');
+    sky.addColorStop(1, '#314c38');
+    context.fillStyle = sky;
+    context.fillRect(0, 0, 512, 256);
+    for (let i = 0; i < 180; i++) {
+      const x = hashGrid(i, 17) * 512;
+      const y = 28 + hashGrid(i, 29) * 110;
+      const radius = 8 + hashGrid(i, 41) * 27;
+      const cloud = context.createRadialGradient(x, y, 1, x, y, radius);
+      cloud.addColorStop(0, 'rgba(255,255,255,.26)');
+      cloud.addColorStop(1, 'rgba(255,255,255,0)');
+      context.fillStyle = cloud;
+      context.fillRect(x - radius, y - radius, radius * 2, radius * 2);
+    }
+    const sunGlow = context.createRadialGradient(372, 78, 4, 372, 78, 76);
+    sunGlow.addColorStop(0, 'rgba(255,244,204,1)');
+    sunGlow.addColorStop(0.08, 'rgba(255,225,164,.8)');
+    sunGlow.addColorStop(1, 'rgba(255,220,160,0)');
+    context.fillStyle = sunGlow;
+    context.fillRect(296, 2, 152, 152);
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.mapping = THREE.EquirectangularReflectionMapping;
+    texture.encoding = THREE.sRGBEncoding;
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    const environment = pmrem.fromEquirectangular(texture).texture;
+    texture.dispose();
+    pmrem.dispose();
+    return environment;
+  }
+
+  const terrainRoughnessMap = makeTerrainDetailMap('roughness');
+  const terrainAoMap = makeTerrainDetailMap('ao');
+  const terrainDisplacementMap = makeTerrainDetailMap('height');
   const terrainMaterial = new THREE.MeshStandardMaterial({
     map: makeTerrainTexture(),
+    roughnessMap: terrainRoughnessMap,
+    aoMap: terrainAoMap,
+    aoMapIntensity: 0.72,
+    displacementMap: terrainDisplacementMap,
+    displacementScale: 0.45,
+    displacementBias: -0.22,
     vertexColors: true,
     roughness: 1
   });
+
+  function resizePostTargets() {
+    for (const target of postTargets) target.dispose();
+    postTargets = [];
+    const width = Math.max(1, renderer.domElement.width);
+    const height = Math.max(1, renderer.domElement.height);
+    const target = new THREE.WebGLRenderTarget(width, height, {
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+      format: THREE.RGBAFormat,
+      depthBuffer: true,
+      stencilBuffer: false
+    });
+    target.texture.generateMipmaps = false;
+    target.depthTexture = new THREE.DepthTexture(width, height, THREE.UnsignedShortType);
+    target.depthTexture.format = THREE.DepthFormat;
+    postTargets.push(target);
+    if (!postMaterial) {
+      postMaterial = new THREE.ShaderMaterial({
+        uniforms: {
+          tDiffuse: { value: null },
+          tDepth: { value: null },
+          uMotionBlur: { value: 0 },
+          uFogDensity: { value: 0.00012 },
+          uFogColor: { value: new THREE.Color(0x9abdbb) },
+          uNear: { value: camera.near },
+          uFar: { value: camera.far },
+          uTime: { value: 0 }
+        },
+        vertexShader: 'varying vec2 vUv;void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}',
+        fragmentShader: `
+          uniform sampler2D tDiffuse;
+          uniform sampler2D tDepth;
+          uniform float uMotionBlur;
+          uniform float uFogDensity;
+          uniform vec3 uFogColor;
+          uniform float uNear;
+          uniform float uFar;
+          uniform float uTime;
+          varying vec2 vUv;
+          #include <tonemapping_pars_fragment>
+          void main(){
+            vec3 color=texture2D(tDiffuse,vUv).rgb;
+            float depth=texture2D(tDepth,vUv).x;
+            float z=depth*2.0-1.0;
+            float viewDepth=(2.0*uNear*uFar)/(uFar+uNear-z*(uFar-uNear));
+            float fog=1.0-exp(-viewDepth*uFogDensity);
+            float drift=sin(vUv.x*57.0+vUv.y*19.0+uTime*.22)*sin(vUv.y*41.0-uTime*.15);
+            fog*=clamp(.94+drift*.045,0.86,1.0);
+            color=mix(color,uFogColor,clamp(fog,0.0,.78));
+            if(uMotionBlur>0.0){
+              vec2 streak=vec2(0.0,uMotionBlur*.05);
+              vec3 blurColor=texture2D(tDiffuse,vUv-streak*2.0).rgb+
+                texture2D(tDiffuse,vUv-streak).rgb+color+
+                texture2D(tDiffuse,vUv+streak).rgb+
+                texture2D(tDiffuse,vUv+streak*2.0).rgb;
+              color=mix(color,blurColor*.2,clamp(uMotionBlur*1.6,0.0,.32));
+            }
+            float luminance=dot(color,vec3(.2126,.7152,.0722));
+            color=mix(vec3(luminance),color,1.12);
+            color=(color-.5)*1.06+.5;
+            color*=1.0-smoothstep(.35,.78,length((vUv-.5)*vec2(1.0,.82)))*.19;
+            color.r*=1.025;
+            gl_FragColor=vec4(max(color,vec3(0.0)),1.0);
+            #include <tonemapping_fragment>
+            #include <encodings_fragment>
+          }`,
+        depthTest: false,
+        depthWrite: false,
+        toneMapped: true
+      });
+      postScene = new THREE.Scene();
+      postCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+      postQuad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), postMaterial);
+      postQuad.frustumCulled = false;
+      postScene.add(postQuad);
+    }
+  }
   const vegetationMaterial = new THREE.MeshStandardMaterial({
     vertexColors: true,
     roughness: 1
@@ -485,6 +659,7 @@
     geometry.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
     geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+    geometry.setAttribute('uv2', new THREE.BufferAttribute(uvs.slice(), 2));
     geometry.setIndex(new THREE.BufferAttribute(indices, 1));
     geometry.computeBoundingSphere();
     const mesh = new THREE.Mesh(geometry, terrainMaterial);
@@ -1513,7 +1688,7 @@
     const vehicle = new THREE.Group();
     vehicle.name = type;
     const body = new THREE.MeshPhysicalMaterial({ color: paint, roughness: 0.28, metalness: 0.42,
-      clearcoat: 0.8, clearcoatRoughness: 0.18 });
+      clearcoat: 0.94, clearcoatRoughness: 0.12 });
     vehicle.userData.paintMaterial = body;
     const darkGlass = new THREE.MeshStandardMaterial({ color: 0x14272d, roughness: 0.12, metalness: 0.38 });
     const chrome = new THREE.MeshStandardMaterial({ color: 0xb6bfba, roughness: 0.22, metalness: 0.78 });
@@ -1958,8 +2133,26 @@
             if (!paintMaterialNames.has(material.name)) return material;
             let paintMaterial = paintMaterials.get(material);
             if (!paintMaterial) {
-              paintMaterial = material.clone();
-              paintMaterial.color.copy(fallbackVehicle.userData.paintMaterial.color);
+              paintMaterial = new THREE.MeshPhysicalMaterial({
+                color: fallbackVehicle.userData.paintMaterial.color.getHex(),
+                map: material.map || null,
+                roughness: typeof material.roughness === 'number' ? material.roughness : 0.28,
+                roughnessMap: material.roughnessMap || null,
+                metalness: typeof material.metalness === 'number' ? material.metalness : 0.25,
+                metalnessMap: material.metalnessMap || null,
+                normalMap: material.normalMap || null,
+                normalScale: material.normalScale ? material.normalScale.clone() : new THREE.Vector2(1, 1),
+                aoMap: material.aoMap || null,
+                aoMapIntensity: material.aoMapIntensity || 1,
+                emissive: material.emissive ? material.emissive.getHex() : 0x000000,
+                emissiveMap: material.emissiveMap || null,
+                alphaMap: material.alphaMap || null,
+                alphaTest: material.alphaTest || 0,
+                transparent: !!material.transparent,
+                opacity: typeof material.opacity === 'number' ? material.opacity : 1,
+                clearcoat: 0.88,
+                clearcoatRoughness: 0.16
+              });
               paintMaterial.name = 'Dodge Challenger paint';
               paintMaterials.set(material, paintMaterial);
             }
@@ -2166,8 +2359,7 @@
       vehicle.userData.garageScale = 1.4;
       vehicle.position.set(slot.x, 0, 0);
       vehicle.userData.driveable = true;
-      vehicle.userData.driveGearSpeed =
-        slot.type === 'Sports car' ? 70 : (slot.type === 'Pickup' ? 48 : 60);
+      vehicle.userData.driveGearSpeed = slot.type === 'Sports car' ? 65 : 48;
       vehicle.userData.garage = garage;
       vehicle.userData.garagePosition = new THREE.Vector3(slot.x, 0, 0);
       garage.add(vehicle);
@@ -2221,6 +2413,7 @@
 
     const makeRoadStrip = (width, material, name, surfaceHeight) => {
       const positions = [];
+      const uvs = [];
       const indices = [];
       const segments = 120;
       const point = new THREE.Vector3();
@@ -2235,6 +2428,7 @@
           const vertex = point.clone().addScaledVector(side, offset);
           vertex.y = roadSurfaceHeight(vertex.x, vertex.z, surfaceHeight);
           positions.push(vertex.x, vertex.y, vertex.z);
+          uvs.push(t * 40, offset / width + 0.5);
         }
         if (i < segments) {
           const base = i * 2;
@@ -2243,6 +2437,7 @@
       }
       const geometry = new THREE.BufferGeometry();
       geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
       geometry.setIndex(indices);
       geometry.computeVertexNormals();
       const mesh = new THREE.Mesh(geometry, material);
@@ -2252,23 +2447,32 @@
       return mesh;
     };
 
-    makeRoadStrip(11.5, new THREE.MeshStandardMaterial({
-      color: 0x77766b, roughness: 0.96
-    }), 'Hill road shoulder', 0.36);
-    makeRoadStrip(9, new THREE.MeshStandardMaterial({
-      color: 0x303737, roughness: 0.78, metalness: 0.08
-    }), 'Hill road asphalt', 0.48);
+    const trailMaterial = new THREE.MeshStandardMaterial({
+      color: 0x67513a,
+      map: terrainRoughnessMap,
+      roughnessMap: terrainRoughnessMap,
+      roughness: 0.98
+    });
+    makeRoadStrip(22, new THREE.MeshStandardMaterial({
+      color: 0x796548, roughness: 1
+    }), 'Rally trail soft shoulder', 0.28);
+    makeRoadStrip(15, trailMaterial, 'Unpaved rally trail', 0.4);
 
-    const dashMaterial = new THREE.MeshBasicMaterial({ color: 0xe4d69a });
-    for (let i = 4; i < 116; i += 7) {
-      const t = i / 120;
-      const point = roadCurve.getPoint(t);
-      const tangent = roadCurve.getTangent(t).normalize();
-      const yaw = Math.atan2(tangent.x, tangent.z);
-      const dash = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.04, 3.2), dashMaterial);
-      dash.position.set(point.x, roadSurfaceHeight(point.x, point.z, 0.6), point.z);
-      dash.rotation.y = yaw;
-      world.add(dash);
+    if (typeof THREE.Reflector === 'function') {
+      const puddlePoint = roadCurve.getPoint(0.44);
+      const puddle = new THREE.Reflector(new THREE.PlaneGeometry(13, 6), {
+        clipBias: 0.003,
+        textureWidth: 256,
+        textureHeight: 256,
+        color: 0x9ca8a3
+      });
+      puddle.name = 'Planar reflection in a trail puddle';
+      puddle.rotation.x = -Math.PI / 2;
+      puddle.position.set(puddlePoint.x + 7, roadSurfaceHeight(puddlePoint.x, puddlePoint.z, 0.54),
+        puddlePoint.z - 4);
+      puddle.material.transparent = true;
+      puddle.material.opacity = 0.78;
+      world.add(puddle);
     }
 
     drivePickupGroup = new THREE.Group();
@@ -2440,7 +2644,12 @@
 
   function setDriveHud() {
     const speedKmh = Math.round(Math.abs(driveSpeed) * 3.6);
-    const maxSpeedKmh = Math.round(drivingVehicle.userData.driveGearSpeed * 3.6);
+    const onTrail = distanceToDriveRoadSquared(
+      drivingVehicle.position.x, drivingVehicle.position.z
+    ) < 20 * 20;
+    const maxSpeedKmh = Math.round(Math.min(
+      drivingVehicle.userData.driveGearSpeed, onTrail ? 40 : 25
+    ) * 3.6);
     driveSpeedReadout.textContent = speedKmh + ' km/h';
     driveMeter.setAttribute('aria-valuemax', String(maxSpeedKmh));
     driveMeter.setAttribute('aria-valuenow', String(speedKmh));
@@ -2448,10 +2657,90 @@
     driveDetails.textContent =
       'Gear ' + driveGear + ' · Fuel ' +
       Math.ceil(driveFuel) + '% · Distance ' + Math.floor(driveDistance) + ' m · ' +
-      driveCoins + ' coins' + (driveOver ? ' · ' + driveOver : '') +
+      driveCoins + (driveCoins === 1 ? ' trail marker' : ' trail markers') +
+      (driveOver ? ' · ' + driveOver : '') +
       (driveCollisionUntil > performance.now() ? ' · Obstacle hit — stopped' : '') +
-      ' · ↑ accelerate · ↓ brake · ←/→ steer · C camera ' +
+      ' · W/S throttle · A/D steer · C camera ' +
       (driveCameraMode + 1) + '/4 · H horn · Esc exit';
+  }
+
+  function ensureDustSystem() {
+    if (dustPoints) return;
+    const capacity = 220;
+    dustPositions = new Float32Array(capacity * 3);
+    dustColors = new Float32Array(capacity * 3);
+    dustParticles = Array.from({ length: capacity }, () => ({
+      age: 2, life: 1, x: 0, y: -10000, z: 0, vx: 0, vy: 0, vz: 0
+    }));
+    for (let i = 0; i < capacity; i++) dustPositions[i * 3 + 1] = -10000;
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.BufferAttribute(dustPositions, 3).setUsage(THREE.DynamicDrawUsage));
+    geometry.setAttribute('color', new THREE.BufferAttribute(dustColors, 3).setUsage(THREE.DynamicDrawUsage));
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 64;
+    const context = canvas.getContext('2d');
+    const gradient = context.createRadialGradient(32, 32, 1, 32, 32, 32);
+    gradient.addColorStop(0, 'rgba(255,255,255,.82)');
+    gradient.addColorStop(0.35, 'rgba(255,255,255,.35)');
+    gradient.addColorStop(1, 'rgba(255,255,255,0)');
+    context.fillStyle = gradient;
+    context.fillRect(0, 0, 64, 64);
+    const map = new THREE.CanvasTexture(canvas);
+    const material = new THREE.PointsMaterial({
+      color: 0xd7b88c, size: 3.8, map, transparent: true, opacity: 0.55,
+      vertexColors: true, depthWrite: false, sizeAttenuation: true
+    });
+    dustPoints = new THREE.Points(geometry, material);
+    dustPoints.name = 'Off-road tire dust particle system';
+    dustPoints.frustumCulled = false;
+    world.add(dustPoints);
+  }
+
+  function updateDust(dt) {
+    if (!drivingVehicle || !dustPoints) return;
+    const speed = Math.abs(driveSpeed);
+    if (speed > 2.5) {
+      dustClock += dt * speed * 0.23;
+      while (dustClock >= 1) {
+        dustClock -= 1;
+        const particle = dustParticles[dustIndex];
+        dustIndex = (dustIndex + 1) % dustParticles.length;
+        const side = Math.random() < 0.5 ? -1 : 1;
+        const offset = new THREE.Vector3(side * 1.35, 0.45, -2.55)
+          .multiply(drivingVehicle.scale).applyQuaternion(drivingVehicle.quaternion);
+        particle.x = drivingVehicle.position.x + offset.x;
+        particle.y = driveRoadHeightAt(particle.x, drivingVehicle.position.z + offset.z) + offset.y;
+        particle.z = drivingVehicle.position.z + offset.z;
+        particle.age = 0;
+        particle.life = 1.1 + Math.random() * 0.8;
+        particle.vx = -Math.sin(driveYaw) * driveSpeed * 0.13 + (Math.random() - 0.5) * 2.2;
+        particle.vz = -Math.cos(driveYaw) * driveSpeed * 0.13 + (Math.random() - 0.5) * 2.2;
+        particle.vy = 1.1 + Math.random() * 2.4;
+      }
+    }
+    for (let i = 0; i < dustParticles.length; i++) {
+      const particle = dustParticles[i];
+      const offset = i * 3;
+      if (particle.age >= particle.life) {
+        dustPositions[offset + 1] = -10000;
+        dustColors[offset] = dustColors[offset + 1] = dustColors[offset + 2] = 0;
+        continue;
+      }
+      particle.age += dt;
+      particle.x += particle.vx * dt;
+      particle.y += particle.vy * dt;
+      particle.z += particle.vz * dt;
+      particle.vy -= dt * 1.2;
+      const fade = Math.max(0, 1 - particle.age / particle.life);
+      dustPositions[offset] = particle.x;
+      dustPositions[offset + 1] = particle.y;
+      dustPositions[offset + 2] = particle.z;
+      dustColors[offset] = fade;
+      dustColors[offset + 1] = fade * 0.8;
+      dustColors[offset + 2] = fade * 0.58;
+    }
+    dustPoints.geometry.attributes.position.needsUpdate = true;
+    dustPoints.geometry.attributes.color.needsUpdate = true;
   }
 
   function syncSelectedCarPaint() {
@@ -2472,10 +2761,11 @@
   function enterDriving() {
     if (!active || drivingVehicle) return;
     ensureWorldRoad();
+    ensureDustSystem();
     const vehicle = drivableVehicles.find(car => car.name === carModelSelect.value);
     if (!vehicle) throw new Error('Selected garage vehicle is unavailable.');
     if (vehicle.userData.modelSwapPending) {
-      setCarModelStatus('Dodge Challenger is still loading; choose another car for now.');
+      setCarModelStatus('Dodge Challenger is still loading. Please wait.');
       return;
     }
     const spawn = driveRoadCurve.getPoint(0.01);
@@ -2492,6 +2782,7 @@
     driveFuel = 100;
     driveGear = 'D';
     drivePitch = 0;
+    driveRoll = 0;
     driveOver = '';
     driveCollisionUntil = 0;
     driveCoins = 0;
@@ -2511,7 +2802,7 @@
     carPaintInput.disabled = true;
     driveHud.hidden = false;
     startVehicleAudio();
-    document.getElementById('world-drive-button').textContent = 'Exit Garage Car';
+    document.getElementById('world-drive-button').textContent = 'Park Vehicle';
     updateDriveCamera();
     setDriveHud();
   }
@@ -2526,6 +2817,7 @@
     vehicle.scale.setScalar(vehicle.userData.garageScale);
     drivingVehicle = null;
     driveSpeed = 0;
+    driveRoll = 0;
     carModelSelect.disabled = false;
     carPaintInput.disabled = false;
     if (drivePickupGroup) drivePickupGroup.visible = false;
@@ -2534,7 +2826,7 @@
     stopVehicleAudio();
     camera.fov = defaultCameraFov;
     camera.updateProjectionMatrix();
-    document.getElementById('world-drive-button').textContent = 'Drive Garage Car';
+    document.getElementById('world-drive-button').textContent = 'Start Trail Run';
   }
 
   function toggleDriving() {
@@ -2623,9 +2915,12 @@
     const steering =
       (driveKeys.has('KeyD') || driveKeys.has('ArrowRight') ? 1 : 0) -
       (driveKeys.has('KeyA') || driveKeys.has('ArrowLeft') ? 1 : 0);
-    const maxSpeed = drivingVehicle.userData.driveGearSpeed || 44;
+    const onTrail = distanceToDriveRoadSquared(
+      drivingVehicle.position.x, drivingVehicle.position.z
+    ) < 20 * 20;
+    const maxSpeed = Math.min(drivingVehicle.userData.driveGearSpeed || 44, onTrail ? 40 : 25);
     if (throttle && driveFuel > 0) {
-      driveSpeed = Math.min(maxSpeed, driveSpeed + 18 * dt);
+      driveSpeed = Math.min(maxSpeed, driveSpeed + (onTrail ? 18 : 11) * dt);
       driveFuel = Math.max(0, driveFuel - 0.42 * dt);
     } else if (brake) {
       driveSpeed = Math.max(-10, driveSpeed - 16 * dt);
@@ -2683,8 +2978,15 @@
       6
     );
     drivePitch += (targetPitch - drivePitch) * Math.min(1, dt * 5);
-    drivingVehicle.rotation.set(drivePitch, driveYaw, steering * 0.025);
-    drivingVehicle.position.y = vehicleGroundHeight();
+    const sideX = Math.cos(driveYaw) * 2.4;
+    const sideZ = -Math.sin(driveYaw) * 2.4;
+    const leftHeight = driveRoadHeightAt(drivingVehicle.position.x - sideX, drivingVehicle.position.z - sideZ);
+    const rightHeight = driveRoadHeightAt(drivingVehicle.position.x + sideX, drivingVehicle.position.z + sideZ);
+    const targetRoll = clamp(Math.atan2(leftHeight - rightHeight, 4.8), -0.3, 0.3);
+    driveRoll += (targetRoll - driveRoll) * Math.min(1, dt * 4);
+    drivingVehicle.rotation.set(drivePitch, driveYaw, driveRoll + steering * 0.025);
+    const suspensionBounce = Math.sin(driveDistance * 0.85) * Math.min(0.16, speed * 0.004);
+    drivingVehicle.position.y = vehicleGroundHeight() + suspensionBounce;
     if (Math.abs(driveSpeed) < 0.25) driveGear = 'N';
     else if (driveSpeed < 0) driveGear = 'R';
     else driveGear = 'D';
@@ -2725,6 +3027,7 @@
     if (rainGeometry) rainGeometry.setDrawRange(0, rainDropCount * 2);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, currentPreset.pixelRatio));
     renderer.setSize(window.innerWidth, window.innerHeight);
+    resizePostTargets();
   }
 
   function saveState() {
@@ -2861,10 +3164,33 @@
     updateRain(dt);
     updateRiver(now * 0.001);
     if (drivingVehicle) updateDriving(dt);
+    updateDust(dt);
     if (plantShader) plantShader.uniforms.uPlantTime.value = now * 0.001;
     sky.position.copy(camera.position);
     camera.updateMatrixWorld();
-    renderer.render(world, camera);
+    if (cinematicEffects && postMaterial && postTargets.length) {
+      const current = postTargets[0];
+      renderer.setRenderTarget(current);
+      renderer.clear();
+      renderer.render(world, camera);
+      postMaterial.uniforms.tDiffuse.value = current.texture;
+      postMaterial.uniforms.tDepth.value = current.depthTexture;
+      postMaterial.uniforms.uMotionBlur.value = drivingVehicle
+        ? Math.min(0.2, Math.abs(driveSpeed) / 40 * 0.18)
+        : 0;
+      postMaterial.uniforms.uFogDensity.value = weatherMode === 'storm' ? 0.00042
+        : weatherMode === 'rain' ? 0.00032
+          : weatherMode === 'overcast' ? 0.0002 : 0.00012;
+      postMaterial.uniforms.uFogColor.value.copy(world.fog.color);
+      postMaterial.uniforms.uNear.value = camera.near;
+      postMaterial.uniforms.uFar.value = camera.far;
+      postMaterial.uniforms.uTime.value = now * 0.001;
+      renderer.setRenderTarget(null);
+      renderer.render(postScene, postCamera);
+    } else {
+      renderer.setRenderTarget(null);
+      renderer.render(world, camera);
+    }
     if (!stats.hidden) updateStats(frameMs);
   }
 
@@ -2932,6 +3258,9 @@
     if (active) applyQuality(event.target.value);
     else currentPreset = presets[event.target.value];
   });
+  document.getElementById('world-fx-toggle').addEventListener('change', event => {
+    cinematicEffects = event.target.checked;
+  });
   document.getElementById('world-weather').addEventListener('change', event => {
     weatherMode = event.target.value;
     lightningTimer = 2 + rainRandom() * 5;
@@ -2993,6 +3322,7 @@
     camera.aspect = window.innerWidth / window.innerHeight;
     camera.updateProjectionMatrix();
     renderer.setSize(window.innerWidth, window.innerHeight);
+    resizePostTargets();
   });
 
   const originalFrame = frame;
